@@ -76,6 +76,22 @@
     border-radius: 10px;
   }
   .next-day .label { font-weight: 700; display: block; }
+  .next-day .text { font-size: 20px; }
+
+  /* 오늘 물 줄 화분: 카드 색을 바꿔 눈에 띄게 */
+  .card.due-today {
+    background: #fff3c4;
+    border-color: #a87900;
+    border-width: 3px;
+  }
+  .card.due-today .next-day { background: #ffffff; }
+  .card.due-today .next-day .text { font-weight: 700; }
+
+  /* 물 줄 날이 지난 화분: "○일 지남"을 빨간색으로 */
+  .next-day .text.overdue {
+    color: #b3261e;
+    font-weight: 700;
+  }
 
   button {
     font: inherit;
@@ -293,21 +309,75 @@
   const records = loadRecords();
   // =========================
 
+  // ===== 다음 물 줄 날 계산 =====
+  // 날짜는 시각을 빼고 연·월·일만 써서 "며칠째인지" 숫자로 바꿔 비교해요.
+  // (밤 12시 근처나 서머타임 때문에 하루가 틀어지지 않게 하려고)
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  function keyToDayNumber(key) {
+    const [y, m, d] = key.split("-").map(Number);
+    return Math.round(Date.UTC(y, m - 1, d) / DAY_MS);
+  }
+  function dayNumberToKey(n) {
+    const date = new Date(n * DAY_MS);
+    return toKey(date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate());
+  }
+  const todayNumber = keyToDayNumber(todayKey);
+
+  // 기록이 없으면 null, 있으면 { daysLeft: 남은 날수, nextKey: 다음 물 줄 날 }
+  function getStatus(plant) {
+    const list = records[plant.id];
+    if (list.length === 0) return null;
+    const nextNumber = keyToDayNumber(list[list.length - 1]) + plant.cycleDays;
+    return { daysLeft: nextNumber - todayNumber, nextKey: dayNumberToKey(nextNumber) };
+  }
+
+  function statusText(status) {
+    const n = status.daysLeft;
+    const when = n === 0 ? "오늘"
+               : n === 1 ? "내일"
+               : n > 1   ? `${n}일 남음`
+               :           `${-n}일 지남`;
+    return `${when} (${keyToText(status.nextKey)})`;
+  }
+
+  // 카드 순서: 오늘 줄 화분 → 날짜 지난 화분 → 나머지 화분
+  function orderGroup(plant) {
+    const status = getStatus(plant);
+    if (status && status.daysLeft === 0) return 0;
+    if (status && status.daysLeft < 0) return 1;
+    return 2;
+  }
+
+  function renderTodayCount() {
+    const count = PLANTS.filter(p => {
+      const s = getStatus(p);
+      return s && s.daysLeft === 0;
+    }).length;
+    document.getElementById("todayCount").textContent = `오늘 물 줄 화분 ${count}개`;
+  }
+  // =============================
+
   // 2. 화분 카드
   const cardsBox = document.getElementById("cards");
 
   function renderNextDay(card, plant) {
     const box = card.querySelector(".next-day .text");
-    const list = records[plant.id];
-    if (list.length === 0) {
+    const status = getStatus(plant);
+    if (!status) {
       box.textContent = "아직 기록 없음 — 물 줬으면 버튼을 눌러 주세요";
-    } else {
-      // 다음 물 줄 날 계산은 3단계에서 넣어요. 지금은 마지막으로 물 준 날만 보여 줘요.
-      box.textContent = `마지막으로 물 준 날: ${keyToText(list[list.length - 1])}`;
+      box.classList.remove("overdue");
+      card.classList.remove("due-today");
+      return;
     }
+    box.textContent = statusText(status);
+    box.classList.toggle("overdue", status.daysLeft < 0);
+    card.classList.toggle("due-today", status.daysLeft === 0);
   }
 
-  PLANTS.forEach(plant => {
+  // 순서는 페이지를 열 때 정해요. 버튼을 누른 카드가 갑자기 자리를 옮기지 않게 하려고요.
+  const orderedPlants = PLANTS.slice().sort((a, b) => orderGroup(a) - orderGroup(b));
+
+  orderedPlants.forEach(plant => {
     const card = document.createElement("article");
     card.className = "card";
     card.innerHTML = `
@@ -342,10 +412,12 @@
         message.textContent = "";
       }
       renderNextDay(card, plant);
+      renderTodayCount();
     });
 
     cardsBox.appendChild(card);
   });
+  renderTodayCount();
 
   // 3. 이번 달 달력
   const calendar = document.getElementById("calendar");
