@@ -96,6 +96,27 @@
     font-weight: 700;
   }
 
+  .water-button:active { background: #24578c; }
+
+  /* 버튼을 누른 뒤 나오는 안내 문구 */
+  .card-message {
+    margin-top: 10px;
+    font-weight: 700;
+    color: #2f5d34;
+  }
+  .card-message:empty { display: none; }
+
+  /* 저장·불러오기 실패 안내 */
+  .alert {
+    background: #fdecea;
+    border: 2px solid #b3261e;
+    color: #8c1d18;
+    border-radius: 16px;
+    padding: 14px 16px;
+    font-weight: 700;
+  }
+  .alert[hidden] { display: none; }
+
   /* 3. 이번 달 달력 */
   .calendar {
     display: grid;
@@ -158,6 +179,9 @@
     <p class="today-count" id="todayCount">오늘 물 줄 화분 0개</p>
   </section>
 
+  <!-- 저장·불러오기에 실패했을 때만 보이는 안내 -->
+  <p class="alert" id="alert" role="alert" hidden></p>
+
   <!-- 2. 화분 카드들 -->
   <section aria-labelledby="cardsTitle">
     <h2 id="cardsTitle">내 화분</h2>
@@ -206,8 +230,83 @@
   document.getElementById("todayDate").textContent =
     `오늘은 ${today.year}년 ${today.month}월 ${today.day}일 (${todayWeekday})`;
 
-  // 2. 화분 카드 (저장 기능은 아직 없어요)
+  // ===== 기록 저장하기 =====
+  // 기록은 휴대폰 브라우저 안의 저장 공간(localStorage)에 남겨요.
+  // 모양: { "big1": ["2026-12-18", ...], "small1": [...] } — 화분마다 물 준 날짜 목록
+  const STORAGE_KEY = "myPlantWateringRecords";
+  const alertBox = document.getElementById("alert");
+
+  function showAlert(text) {
+    alertBox.textContent = text;
+    alertBox.hidden = false;
+  }
+
+  function emptyRecords() {
+    const records = {};
+    PLANTS.forEach(p => { records[p.id] = []; });
+    return records;
+  }
+
+  function loadRecords() {
+    const records = emptyRecords();
+    let raw;
+    try {
+      raw = localStorage.getItem(STORAGE_KEY);
+    } catch (e) {
+      showAlert("기록을 불러오지 못했어요. 휴대폰 브라우저 설정에서 사이트 데이터 저장을 허용해 주세요.");
+      return records;
+    }
+    if (!raw) return records;
+    try {
+      const saved = JSON.parse(raw);
+      PLANTS.forEach(p => {
+        const list = saved && saved[p.id];
+        if (Array.isArray(list)) {
+          records[p.id] = list.filter(d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+        }
+      });
+    } catch (e) {
+      showAlert("기록을 불러오지 못했어요.");
+    }
+    return records;
+  }
+
+  function saveRecords(records) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+      return true;
+    } catch (e) {
+      showAlert("기록을 저장하지 못했어요. 휴대폰 브라우저 설정에서 사이트 데이터 저장을 허용해 주세요.");
+      return false;
+    }
+  }
+
+  function toKey(y, m, d) {
+    return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  }
+  function keyToText(key) {
+    const [, m, d] = key.split("-").map(Number);
+    return `${m}월 ${d}일`;
+  }
+
+  const todayKey = toKey(today.year, today.month, today.day);
+  const records = loadRecords();
+  // =========================
+
+  // 2. 화분 카드
   const cardsBox = document.getElementById("cards");
+
+  function renderNextDay(card, plant) {
+    const box = card.querySelector(".next-day .text");
+    const list = records[plant.id];
+    if (list.length === 0) {
+      box.textContent = "아직 기록 없음 — 물 줬으면 버튼을 눌러 주세요";
+    } else {
+      // 다음 물 줄 날 계산은 3단계에서 넣어요. 지금은 마지막으로 물 준 날만 보여 줘요.
+      box.textContent = `마지막으로 물 준 날: ${keyToText(list[list.length - 1])}`;
+    }
+  }
+
   PLANTS.forEach(plant => {
     const card = document.createElement("article");
     card.className = "card";
@@ -216,13 +315,35 @@
       <p class="card-info"></p>
       <p class="next-day">
         <span class="label">다음 물 줄 날</span>
-        아직 기록 없음 — 물 줬으면 버튼을 눌러 주세요
+        <span class="text"></span>
       </p>
       <button type="button" class="water-button">물 줬어요</button>
+      <p class="card-message" aria-live="polite"></p>
     `;
     card.querySelector("h3").textContent = plant.name;
     card.querySelector(".card-info").textContent =
       `${plant.size} · ${plant.cycleDays}일마다 물 주기`;
+    renderNextDay(card, plant);
+
+    const message = card.querySelector(".card-message");
+    card.querySelector(".water-button").addEventListener("click", () => {
+      const list = records[plant.id];
+      if (list.includes(todayKey)) {
+        message.textContent = "오늘은 이미 기록했어요";
+        return;
+      }
+      list.push(todayKey);
+      list.sort();
+      if (saveRecords(records)) {
+        message.textContent = `${keyToText(todayKey)}에 물 준 걸 기록했어요`;
+      } else {
+        // 저장에 실패하면 화면에도 남기지 않아요.
+        records[plant.id] = list.filter(d => d !== todayKey);
+        message.textContent = "";
+      }
+      renderNextDay(card, plant);
+    });
+
     cardsBox.appendChild(card);
   });
 
